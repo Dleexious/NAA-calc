@@ -1,0 +1,1716 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NAA Field Ops Planner — Kalkulator & Mind Map Penyemprotan</title>
+  
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- React & ReactDOM -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  
+  <!-- Babel Standalone untuk JSX -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    /* Custom scrollbar untuk tabel & diagram */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #f1f5f9;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 antialiased">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useMemo, useRef, useEffect } = React;
+
+    // Komponen Icon Wrapper ringan berbasis Lucide SVG
+    const Icon = ({ name, size = 16, className = "" }) => {
+      const iconRef = useRef(null);
+      useEffect(() => {
+        if (iconRef.current && window.lucide) {
+          iconRef.current.innerHTML = '';
+          const i = document.createElement('i');
+          i.setAttribute('data-lucide', name);
+          i.style.width = `${size}px`;
+          i.style.height = `${size}px`;
+          i.className = className;
+          iconRef.current.appendChild(i);
+          window.lucide.createIcons({ root: iconRef.current });
+        }
+      }, [name, size, className]);
+      return <span ref={iconRef} className="inline-flex items-center justify-center shrink-0" />;
+    };
+
+    const DEFAULT_PARAMS = {
+      luasBlok: 27,
+      populasiHa: 150,
+      bungaPerPokok: 2.5,
+      dosisMlBunga: 200,
+      konsentrasiTargetPpm: 1000,
+      konsentrasiStokPpm: 10000,
+      naaGrPer200ml: 0.2,
+      tweenPct: 0.2,
+      adjuvantPct: 0.1,
+      alkoholPct: 2.5,
+      kapasitasKapL: 15,
+      jerigenStokL: 10,
+      drumEncerL: 200,
+      jerigenLangsirL: 25,
+      jamKerjaHk: 7,
+      outputPokokHk: 150,
+      waktuSemprotDetik: 13,
+    };
+
+    const PRESETS = [
+      {
+        name: 'Standar Min (24 Ha)',
+        desc: '140 pkk/Ha • 2 bunga/pkk',
+        values: { luasBlok: 24, populasiHa: 140, bungaPerPokok: 2 },
+      },
+      {
+        name: 'Standar Tengah (27 Ha)',
+        desc: '150 pkk/Ha • 2.5 bunga/pkk',
+        values: { luasBlok: 27, populasiHa: 150, bungaPerPokok: 2.5 },
+      },
+      {
+        name: 'Standar Max (30 Ha)',
+        desc: '160 pkk/Ha • 3 bunga/pkk',
+        values: { luasBlok: 30, populasiHa: 160, bungaPerPokok: 3 },
+      },
+    ];
+
+    const CALC_MODES = [
+      { id: 'blok', label: 'Target Blok', iconName: 'layers', unit: 'Blok' },
+      { id: 'luas', label: 'Target Luas', iconName: 'maximize-2', unit: 'Ha' },
+      { id: 'hk', label: 'Anggota (HK)', iconName: 'users', unit: 'HK' },
+      { id: 'pokok', label: 'Jumlah Pokok', iconName: 'sprout', unit: 'Pokok' },
+      { id: 'bahan', label: 'Stok Bahan', iconName: 'flask-conical', unit: 'Bahan' },
+      { id: 'wadah', label: 'Stok Wadah', iconName: 'package', unit: 'Wadah' },
+    ];
+
+    function App() {
+      const [params, setParams] = useState(DEFAULT_PARAMS);
+      const [mode, setMode] = useState('blok');
+
+      // Target Inputs
+      const [targetBlok, setTargetBlok] = useState(1);
+      const [targetLuas, setTargetLuas] = useState(27);
+      const [availHk, setAvailHk] = useState(25);
+      const [targetPokok, setTargetPokok] = useState(4050);
+
+      // Bahan & Wadah Inputs
+      const [bahanType, setBahanType] = useState('naa');
+      const [bahanQty, setBahanQty] = useState(1500);
+      const [wadahType, setWadahType] = useState('drum');
+      const [wadahQty, setWadahQty] = useState(10);
+
+      // UI States
+      const [activeTab, setActiveTab] = useState('dashboard');
+      const [selectedNode, setSelectedNode] = useState('larutan');
+      const [branchFilter, setBranchFilter] = useState('all');
+      const [mapZoom, setMapZoom] = useState(1);
+      const [copied, setCopied] = useState(false);
+      const [showModal, setShowModal] = useState(false);
+      const [modalNotice, setModalNotice] = useState('');
+      const [exportedImageUrl, setExportedImageUrl] = useState(null);
+      const [isExporting, setIsExporting] = useState(false);
+
+      const reportTextRef = useRef(null);
+      const mindMapSvgRef = useRef(null);
+
+      const handleParamChange = (key, val) => {
+        const num = parseFloat(val);
+        setParams((prev) => ({
+          ...prev,
+          [key]: isNaN(num) || num < 0 ? 0 : num,
+        }));
+      };
+
+      const applyPreset = (preset) => {
+        setParams((prev) => ({ ...prev, ...preset.values }));
+        if (mode === 'blok') setTargetBlok(1);
+        if (mode === 'luas') setTargetLuas(preset.values.luasBlok);
+      };
+
+      const resetAll = () => {
+        setParams(DEFAULT_PARAMS);
+        setMode('blok');
+        setTargetBlok(1);
+        setTargetLuas(27);
+        setAvailHk(25);
+        setTargetPokok(4050);
+        setBahanQty(1500);
+        setWadahQty(10);
+      };
+
+      // Core Calculation Engine
+      const calc = useMemo(() => {
+        const p = params;
+        const dilutionFactor =
+          p.konsentrasiTargetPpm > 0 ? p.konsentrasiStokPpm / p.konsentrasiTargetPpm : 10;
+
+        const naaGrPerL = p.dosisMlBunga > 0 ? p.naaGrPer200ml * (1000 / p.dosisMlBunga) : 1;
+        const alkoholMlPerL = (p.alkoholPct / 100) * 1000;
+        const tweenMlPerL = (p.tweenPct / 100) * 1000;
+        const adjMlPerL = (p.adjuvantPct / 100) * 1000;
+
+        const lPerBunga = p.dosisMlBunga / 1000;
+        const lPerPokok = lPerBunga * p.bungaPerPokok;
+        const lPerHa = lPerPokok * p.populasiHa;
+
+        let totalPokok = 0;
+
+        if (mode === 'blok') {
+          totalPokok = targetBlok * p.luasBlok * p.populasiHa;
+        } else if (mode === 'luas') {
+          totalPokok = targetLuas * p.populasiHa;
+        } else if (mode === 'hk') {
+          totalPokok = availHk * p.outputPokokHk;
+        } else if (mode === 'pokok') {
+          totalPokok = targetPokok;
+        } else if (mode === 'bahan') {
+          let maxLarutanL = 0;
+          if (bahanType === 'naa') {
+            maxLarutanL = naaGrPerL > 0 ? bahanQty / naaGrPerL : 0;
+          } else if (bahanType === 'alkohol') {
+            maxLarutanL = alkoholMlPerL > 0 ? (bahanQty * 1000) / alkoholMlPerL : 0;
+          } else if (bahanType === 'tween') {
+            maxLarutanL = tweenMlPerL > 0 ? bahanQty / tweenMlPerL : 0;
+          } else if (bahanType === 'adjuvant') {
+            maxLarutanL = adjMlPerL > 0 ? bahanQty / adjMlPerL : 0;
+          }
+          totalPokok = lPerPokok > 0 ? maxLarutanL / lPerPokok : 0;
+        } else if (mode === 'wadah') {
+          let maxLarutanL = 0;
+          if (wadahType === 'drum') {
+            maxLarutanL = wadahQty * p.drumEncerL;
+          } else if (wadahType === 'stok') {
+            maxLarutanL = wadahQty * p.jerigenStokL * dilutionFactor;
+          } else if (wadahType === 'langsir') {
+            maxLarutanL = wadahQty * p.jerigenLangsirL;
+          } else if (wadahType === 'kap') {
+            maxLarutanL = wadahQty * p.kapasitasKapL;
+          }
+          totalPokok = lPerPokok > 0 ? maxLarutanL / lPerPokok : 0;
+        }
+
+        const totalHa = p.populasiHa > 0 ? totalPokok / p.populasiHa : 0;
+        const totalBlok = p.luasBlok > 0 ? totalHa / p.luasBlok : 0;
+        const totalBunga = totalPokok * p.bungaPerPokok;
+        const totalLarutanL = totalBunga * lPerBunga;
+        const totalStokL = dilutionFactor > 0 ? totalLarutanL / dilutionFactor : 0;
+
+        const reqNaaGr = totalLarutanL * naaGrPerL;
+        const reqAlkoholL = (totalLarutanL * alkoholMlPerL) / 1000;
+        const reqTweenMl = totalLarutanL * tweenMlPerL;
+        const reqAdjuvantMl = totalLarutanL * adjMlPerL;
+        const reqAirL = Math.max(0, totalLarutanL - reqAlkoholL - (reqTweenMl + reqAdjuvantMl) / 1000);
+
+        const reqJerigenStok = p.jerigenStokL > 0 ? totalStokL / p.jerigenStokL : 0;
+        const reqDrumEncer = p.drumEncerL > 0 ? totalLarutanL / p.drumEncerL : 0;
+        const reqJerigenLangsir = p.jerigenLangsirL > 0 ? totalLarutanL / p.jerigenLangsirL : 0;
+        const reqKap = p.kapasitasKapL > 0 ? totalLarutanL / p.kapasitasKapL : 0;
+
+        const reqHk = p.outputPokokHk > 0 ? totalPokok / p.outputPokokHk : 0;
+        const bungaPerHk = p.outputPokokHk * p.bungaPerPokok;
+        const larutanPerHk = bungaPerHk * lPerBunga;
+        const kapPerHk = p.kapasitasKapL > 0 ? larutanPerHk / p.kapasitasKapL : 0;
+        const waktuSemprotMenitHk = (bungaPerHk * p.waktuSemprotDetik) / 60;
+        const waktuSemprotJamHk = waktuSemprotMenitHk / 60;
+        const waktuMobilisasiJamHk = Math.max(0, p.jamKerjaHk - waktuSemprotJamHk);
+        const efisiensiSemprotPct =
+          p.jamKerjaHk > 0 ? Math.min(100, (waktuSemprotJamHk / p.jamKerjaHk) * 100) : 0;
+
+        const stokPerJerigenNaaGr = naaGrPerL * dilutionFactor * p.jerigenStokL;
+        const stokPerJerigenAlkoholL = ((alkoholMlPerL * dilutionFactor) / 1000) * p.jerigenStokL;
+        const stokPerJerigenTweenMl = tweenMlPerL * dilutionFactor * p.jerigenStokL;
+        const stokPerJerigenAdjMl = adjMlPerL * dilutionFactor * p.jerigenStokL;
+
+        const stokPerDrumL = dilutionFactor > 0 ? p.drumEncerL / dilutionFactor : 0;
+        const airPerDrumL = Math.max(0, p.drumEncerL - stokPerDrumL);
+        const bungaPerKap = lPerBunga > 0 ? p.kapasitasKapL / lPerBunga : 0;
+
+        return {
+          dilutionFactor,
+          lPerHa,
+          totalBlok,
+          totalHa,
+          totalPokok,
+          totalBunga,
+          totalLarutanL,
+          totalStokL,
+          reqNaaGr,
+          reqAlkoholL,
+          reqTweenMl,
+          reqAdjuvantMl,
+          reqAirL,
+          reqJerigenStok,
+          reqDrumEncer,
+          reqJerigenLangsir,
+          reqKap,
+          reqHk,
+          bungaPerHk,
+          larutanPerHk,
+          kapPerHk,
+          waktuSemprotMenitHk,
+          waktuSemprotJamHk,
+          waktuMobilisasiJamHk,
+          efisiensiSemprotPct,
+          stokPerJerigenNaaGr,
+          stokPerJerigenAlkoholL,
+          stokPerJerigenTweenMl,
+          stokPerJerigenAdjMl,
+          stokPerDrumL,
+          airPerDrumL,
+          bungaPerKap,
+        };
+      }, [params, mode, targetBlok, targetLuas, availHk, targetPokok, bahanType, bahanQty, wadahType, wadahQty]);
+
+      const fmt = (num, dec = 1) => {
+        if (!isFinite(num)) return '0';
+        return num.toLocaleString('id-ID', {
+          minimumFractionDigits: dec,
+          maximumFractionDigits: dec,
+        });
+      };
+
+      const fmtInt = (num) => {
+        if (!isFinite(num)) return '0';
+        return Math.round(num).toLocaleString('id-ID');
+      };
+
+      const generateWhatsappText = () => {
+        const modeLabel = CALC_MODES.find((m) => m.id === mode)?.label || '';
+        return `*RENCANA OPERASIONAL SEMPROT NAA (${params.konsentrasiTargetPpm} ppm)*
+Basis Hitung: ${modeLabel}
+
+*1. TARGET LAPANGAN*
+• Cakupan: ${fmt(calc.totalBlok, 2)} Blok (${fmt(calc.totalHa, 1)} Ha)
+• Populasi: ${fmtInt(calc.totalPokok)} pokok (@ ${params.populasiHa} pkk/Ha)
+• Target Bunga: ${fmtInt(calc.totalBunga)} bunga (@ ${params.bungaPerPokok} bunga/pkk)
+
+*2. KEBUTUHAN LARUTAN & KIMIA*
+• Larutan Siap Pakai (${params.konsentrasiTargetPpm} ppm): ${fmt(calc.totalLarutanL, 1)} Liter
+• Larutan Stok (${params.konsentrasiStokPpm} ppm): ${fmt(calc.totalStokL, 1)} Liter
+• NAA Murni: ${fmt(calc.reqNaaGr, 1)} gr (${fmt(calc.reqNaaGr / 1000, 2)} kg)
+• Alkohol 96%: ${fmt(calc.reqAlkoholL, 2)} Liter
+• Tween 80: ${fmtInt(calc.reqTweenMl)} mL
+• Adjuvant: ${fmtInt(calc.reqAdjuvantMl)} mL
+
+*3. LOGISTIK WADAH*
+• Jerigen Racik Stok (${params.jerigenStokL} L): ${Math.ceil(calc.reqJerigenStok)} jerigen (${fmt(calc.reqJerigenStok, 1)})
+• Drum Pengenceran (${params.drumEncerL} L): ${Math.ceil(calc.reqDrumEncer)} drum (${fmt(calc.reqDrumEncer, 1)})
+• Jerigen Langsir (${params.jerigenLangsirL} L): ${Math.ceil(calc.reqJerigenLangsir)} jerigen (${fmt(calc.reqJerigenLangsir, 1)})
+• Kapasitas Semprot / Kap (${params.kapasitasKapL} L): ${Math.ceil(calc.reqKap)} kap
+
+*4. TENAGA KERJA (HK)*
+• Kebutuhan HK: ${Math.ceil(calc.reqHk)} HK (${fmt(calc.reqHk, 1)} HK @ ${params.outputPokokHk} pkk/HK)
+• Beban per HK: ${fmtInt(calc.bungaPerHk)} bunga (${fmt(calc.larutanPerHk, 1)} L / ${fmt(calc.kapPerHk, 1)} kap)`;
+      };
+
+      const handleDirectCopy = async () => {
+        const text = generateWhatsappText();
+        try {
+          if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(text);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2500);
+            return;
+          }
+          throw new Error('Clipboard API unavailable');
+        } catch (err) {
+          try {
+            const textArea = document.createElement('textarea');
+            textArea.value = text;
+            textArea.style.position = 'fixed';
+            textArea.style.left = '-9999px';
+            document.body.appendChild(textArea);
+            textArea.focus();
+            textArea.select();
+            const successful = document.execCommand('copy');
+            document.body.removeChild(textArea);
+            if (successful) {
+              setCopied(true);
+              setTimeout(() => setCopied(false), 2500);
+              return;
+            }
+          } catch (fallbackErr) {
+            // Fall through to modal
+          }
+          setModalNotice('Browser membatasi akses salin otomatis. Teks sudah diblok — tekan Ctrl+C (atau tahan & pilih Salin di HP).');
+          setShowModal(true);
+        }
+      };
+
+      const handleOpenPreview = () => {
+        setModalNotice('');
+        setShowModal(true);
+      };
+
+      useEffect(() => {
+        if (showModal && reportTextRef.current) {
+          reportTextRef.current.focus();
+          reportTextRef.current.select();
+        }
+      }, [showModal]);
+
+      // Pure SVG -> PNG HD 2x Exporter
+      const handleExportMindMapPng = () => {
+        if (!mindMapSvgRef.current) return;
+        setIsExporting(true);
+
+        try {
+          const svgElement = mindMapSvgRef.current;
+          const serializer = new XMLSerializer();
+          let svgString = serializer.serializeToString(svgElement);
+
+          if (!svgString.match(/^<svg[^>]+xmlns="http:\/\/www\.w3\.org\/2000\/svg"/)) {
+            svgString = svgString.replace(/^<svg/, '<svg xmlns="http://www.w3.org/2000/svg"');
+          }
+
+          const svgBlob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
+          const url = URL.createObjectURL(svgBlob);
+
+          const img = new Image();
+          img.onload = () => {
+            const scale = 2;
+            const width = 1120;
+            const height = 650;
+            const canvas = document.createElement('canvas');
+            canvas.width = width * scale;
+            canvas.height = height * scale;
+            const ctx = canvas.getContext('2d');
+
+            ctx.fillStyle = '#f8fafc';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.scale(scale, scale);
+            ctx.drawImage(img, 0, 0, width, height);
+
+            URL.revokeObjectURL(url);
+
+            try {
+              const pngDataUrl = canvas.toDataURL('image/png');
+              const downloadLink = document.createElement('a');
+              downloadLink.href = pngDataUrl;
+              downloadLink.download = `MindMap-NAA-${fmt(calc.totalHa, 0)}Ha-${Math.ceil(calc.reqHk)}HK.png`;
+              document.body.appendChild(downloadLink);
+              downloadLink.click();
+              document.body.removeChild(downloadLink);
+
+              setExportedImageUrl(pngDataUrl);
+            } catch (e) {
+              setExportedImageUrl(canvas.toDataURL('image/png'));
+            }
+            setIsExporting(false);
+          };
+          img.onerror = () => {
+            setIsExporting(false);
+          };
+          img.src = url;
+        } catch (err) {
+          setIsExporting(false);
+        }
+      };
+
+      const handleExportMindMapSvg = () => {
+        if (!mindMapSvgRef.current) return;
+        const serializer = new XMLSerializer();
+        let svgString = serializer.serializeToString(mindMapSvgRef.current);
+        if (!svgString.match(/^<svg[^>]+xmlns="http:\/\/www\.w3\.org\/2000\/svg"/)) {
+          svgString = svgString.replace(/^<svg/, '<svg xmlns="http://www.w3.org/2000/svg"');
+        }
+        const blob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `MindMap-NAA-${fmt(calc.totalHa, 0)}Ha.svg`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      };
+
+      const mindMapDetails = {
+        kebun: {
+          title: '1. Cakupan Kebun & Populasi Bunga',
+          formula: `${fmt(calc.totalBlok, 2)} Blok × ${params.luasBlok} Ha/blok × ${params.populasiHa} pkk/Ha × ${params.bungaPerPokok} bunga/pkk`,
+          result: `${fmtInt(calc.totalPokok)} pokok | ${fmtInt(calc.totalBunga)} bunga betina`,
+          note: `Intensitas larutan per hektar: ${fmt(calc.lPerHa, 1)} L/Ha. Jika kerapatan bunga naik di lapangan, volume larutan & kebutuhan langsir otomatis ikut naik.`,
+        },
+        larutan: {
+          title: '2. Kebutuhan Volume Larutan & Stok',
+          formula: `${fmtInt(calc.totalBunga)} bunga × ${params.dosisMlBunga} mL = ${fmt(calc.totalLarutanL, 1)} L (${params.konsentrasiTargetPpm} ppm)`,
+          result: `Stok ${params.konsentrasiStokPpm} ppm: ${fmt(calc.totalStokL, 1)} L (Pengenceran ${fmt(calc.dilutionFactor, 0)}x)`,
+          note: `Setiap 1 Liter larutan stok ${params.konsentrasiStokPpm} ppm diencerkan menjadi ${fmt(calc.dilutionFactor, 0)} Liter larutan siap semprot.`,
+        },
+        kimia: {
+          title: '3. Formulasi Bahan Kimia Harian',
+          formula: `NAA ${params.naaGrPer200ml}g/${params.dosisMlBunga}mL • Alkohol ${params.alkoholPct}% • Tween ${params.tweenPct}% • Adj ${params.adjuvantPct}%`,
+          result: `NAA ${fmt(calc.reqNaaGr, 1)}g • Alkohol ${fmt(calc.reqAlkoholL, 2)}L • Tween ${fmtInt(calc.reqTweenMl)}mL • Adj ${fmtInt(calc.reqAdjuvantMl)}mL`,
+          note: `Per 1 jerigen stok (${params.jerigenStokL} L): larutkan ${fmt(calc.stokPerJerigenNaaGr, 0)}g NAA ke dalam ${fmt(calc.stokPerJerigenAlkoholL, 2)} L Alkohol 96% terlebih dahulu sebelum tambah surfaktan & air.`,
+        },
+        logistik: {
+          title: '4. Logistik Wadah & Distribusi Lapangan',
+          formula: `Stok ÷ ${params.jerigenStokL}L | Encer ÷ ${params.drumEncerL}L | Langsir ÷ ${params.jerigenLangsirL}L | Kap ÷ ${params.kapasitasKapL}L`,
+          result: `${Math.ceil(calc.reqJerigenStok)} Jrg Stok → ${Math.ceil(calc.reqDrumEncer)} Drum → ${Math.ceil(calc.reqJerigenLangsir)} Jrg Langsir → ${Math.ceil(calc.reqKap)} Kap`,
+          note: `1 drum (${params.drumEncerL} L) diisi ${fmt(calc.stokPerDrumL, 1)} L larutan stok + ${fmt(calc.airPerDrumL, 1)} L air bersih. 1 kap (${params.kapasitasKapL} L) cukup untuk menyemprot ±${fmtInt(calc.bungaPerKap)} bunga.`,
+        },
+        hk: {
+          title: '5. Kapasitas Tenaga Kerja (HK) & Waktu',
+          formula: `${fmtInt(calc.totalPokok)} pokok ÷ ${params.outputPokokHk} pkk/HK | ${fmtInt(calc.bungaPerHk)} bunga/HK × ${params.waktuSemprotDetik} detik`,
+          result: `${Math.ceil(calc.reqHk)} HK (${fmt(calc.reqHk, 1)} HK) | Semprot murni ${fmt(calc.waktuSemprotMenitHk, 0)} mnt/HK`,
+          note: `Dari ${params.jamKerjaHk} jam kerja/HK, penyemprotan murni memakan ${fmt(calc.waktuSemprotJamHk, 2)} jam (${fmt(calc.efisiensiSemprotPct, 0)}%), sisanya ${fmt(calc.waktuMobilisasiJamHk, 2)} jam untuk jalan antarpokok & refill ${fmt(calc.kapPerHk, 1)} kap.`,
+        },
+      };
+
+      const isBranchActive = (branchKey) => branchFilter === 'all' || branchFilter === branchKey;
+
+      return (
+        <div className="min-h-screen bg-slate-50 text-slate-800 pb-12">
+          {/* Header Bar */}
+          <header className="bg-emerald-900 text-white shadow-md sticky top-0 z-30">
+            <div className="max-w-7xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="bg-emerald-500/20 border border-emerald-400/30 p-2 rounded-xl">
+                  <Icon name="sprout" size={24} className="text-emerald-300" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h1 className="font-bold text-lg tracking-tight leading-none">
+                      NAA Field Ops Planner
+                    </h1>
+                    <span className="text-[11px] font-semibold bg-emerald-700 text-emerald-100 px-2 py-0.5 rounded-full border border-emerald-500/40">
+                      {params.konsentrasiTargetPpm} ppm
+                    </span>
+                  </div>
+                  <p className="text-xs text-emerald-200/90 mt-1">
+                    Simulasi Dinamis Kebutuhan Bahan, Logistik & HK Penyemprotan Bunga Betina
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={resetAll}
+                  className="flex items-center gap-1.5 text-xs font-medium bg-emerald-800 hover:bg-emerald-700 text-emerald-100 px-3 py-2 rounded-lg border border-emerald-700 transition cursor-pointer"
+                  title="Reset ke ketentuan awal"
+                >
+                  <Icon name="rotate-ccw" size={14} />
+                  <span>Reset</span>
+                </button>
+
+                <button
+                  onClick={handleDirectCopy}
+                  className="flex items-center gap-1.5 text-xs font-semibold bg-emerald-500 hover:bg-emerald-400 text-emerald-950 px-3.5 py-2 rounded-lg shadow-sm transition cursor-pointer"
+                  title="Salin langsung laporan ke clipboard"
+                >
+                  {copied ? <Icon name="check" size={15} /> : <Icon name="copy" size={15} />}
+                  <span>{copied ? 'Tersalin!' : 'Salin Langsung'}</span>
+                </button>
+
+                <button
+                  onClick={handleOpenPreview}
+                  className="flex items-center gap-1.5 text-xs font-semibold bg-white/15 hover:bg-white/25 text-white px-3.5 py-2 rounded-lg border border-white/25 shadow-sm transition cursor-pointer"
+                  title="Lihat pratinjau laporan untuk disalin manual"
+                >
+                  <Icon name="eye" size={15} />
+                  <span>Preview Laporan WA</span>
+                </button>
+              </div>
+            </div>
+          </header>
+
+          {/* Modal Preview & Manual Copy WA */}
+          {showModal && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+              <div className="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-lg w-full overflow-hidden">
+                <div className="flex items-center justify-between px-4 py-3 bg-emerald-900 text-white">
+                  <div className="flex items-center gap-2">
+                    <Icon name="file-text" size={16} className="text-emerald-300" />
+                    <h3 className="font-bold text-sm">Preview Laporan WhatsApp</h3>
+                  </div>
+                  <button
+                    onClick={() => setShowModal(false)}
+                    className="p-1 rounded-lg hover:bg-white/15 text-emerald-100 transition cursor-pointer"
+                  >
+                    <Icon name="x" size={18} />
+                  </button>
+                </div>
+
+                <div className="p-4 space-y-3">
+                  {modalNotice && (
+                    <div className="text-xs bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2 rounded-lg leading-relaxed">
+                      {modalNotice}
+                    </div>
+                  )}
+
+                  <textarea
+                    ref={reportTextRef}
+                    readOnly
+                    value={generateWhatsappText()}
+                    rows={15}
+                    onClick={(e) => e.target.select()}
+                    className="w-full text-xs font-mono bg-slate-50 border border-slate-300 rounded-xl p-3 text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 leading-relaxed"
+                  />
+
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <button
+                      onClick={() => {
+                        if (reportTextRef.current) {
+                          reportTextRef.current.focus();
+                          reportTextRef.current.select();
+                        }
+                      }}
+                      className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 px-3 py-2 rounded-lg border border-emerald-200 transition cursor-pointer"
+                    >
+                      Blok Semua Teks
+                    </button>
+                    <button
+                      onClick={() => setShowModal(false)}
+                      className="text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-white px-4 py-2 rounded-lg transition cursor-pointer"
+                    >
+                      Tutup
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Modal Preview Export Gambar Mind Map */}
+          {exportedImageUrl && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 backdrop-blur-xs p-4">
+              <div className="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-4xl w-full overflow-hidden">
+                <div className="flex items-center justify-between px-4 py-3 bg-emerald-900 text-white">
+                  <div className="flex items-center gap-2">
+                    <Icon name="image" size={16} className="text-emerald-300" />
+                    <h3 className="font-bold text-sm">Gambar Mind Map Siap Simpan / Kirim</h3>
+                  </div>
+                  <button
+                    onClick={() => setExportedImageUrl(null)}
+                    className="p-1 rounded-lg hover:bg-white/15 text-emerald-100 transition cursor-pointer"
+                  >
+                    <Icon name="x" size={18} />
+                  </button>
+                </div>
+
+                <div className="p-4 space-y-3">
+                  <div className="text-xs bg-emerald-50 border border-emerald-200 text-emerald-800 px-3 py-2 rounded-lg flex items-center justify-between gap-2">
+                    <span>
+                      File PNG sudah di-generate. Jika tidak terunduh otomatis, klik kanan pada gambar (atau tekan lama di HP) lalu pilih <strong>Simpan Gambar</strong>.
+                    </span>
+                    <a
+                      href={exportedImageUrl}
+                      download={`MindMap-NAA-${fmt(calc.totalHa, 0)}Ha.png`}
+                      className="shrink-0 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-3 py-1.5 rounded-lg transition"
+                    >
+                      Unduh Ulang PNG
+                    </a>
+                  </div>
+
+                  <div className="border border-slate-200 rounded-xl overflow-hidden bg-slate-100 max-h-[65vh] overflow-y-auto flex justify-center p-2">
+                    <img
+                      src={exportedImageUrl}
+                      alt="Mind Map Operasional NAA"
+                      className="max-w-full h-auto rounded-lg shadow-sm"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <main className="max-w-7xl mx-auto px-4 pt-5 space-y-5">
+            {/* Quick Scenario Presets */}
+            <div className="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-xs flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
+                <Icon name="sliders" size={15} className="text-emerald-600" />
+                <span>Preset Skenario Cepat:</span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {PRESETS.map((pr, idx) => (
+                  <button
+                    key={idx}
+                    onClick={() => applyPreset(pr)}
+                    className="text-left px-3 py-1.5 rounded-xl border border-slate-200 hover:border-emerald-400 hover:bg-emerald-50/60 transition flex flex-col cursor-pointer"
+                  >
+                    <span className="text-xs font-bold text-slate-800">{pr.name}</span>
+                    <span className="text-[11px] text-slate-500">{pr.desc}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Main Grid */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              {/* LEFT COLUMN: Basis Target + Editable Parameters */}
+              <div className="lg:col-span-5 space-y-5">
+                {/* Card 1: Basis Perhitungan Dinamis */}
+                <section className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
+                  <div className="bg-slate-800 text-white px-4 py-3 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Icon name="calculator" size={16} className="text-emerald-400" />
+                      <h2 className="font-bold text-sm">1. Pilih Basis Target / Batasan</h2>
+                    </div>
+                    <span className="text-[11px] text-slate-300">Hitung Maju & Mundur</span>
+                  </div>
+
+                  <div className="p-4 space-y-4">
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {CALC_MODES.map((m) => {
+                        const active = mode === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            onClick={() => setMode(m.id)}
+                            className={`flex flex-col items-center justify-center p-2.5 rounded-xl border text-center transition cursor-pointer ${
+                              active
+                                ? 'bg-emerald-50 border-emerald-600 text-emerald-900 shadow-xs'
+                                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                            }`}
+                          >
+                            <Icon
+                              name={m.iconName}
+                              size={16}
+                              className={active ? 'text-emerald-600 mb-1' : 'text-slate-400 mb-1'}
+                            />
+                            <span className="text-[11px] font-bold leading-tight">{m.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Dynamic Input Box */}
+                    <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3.5">
+                      {mode === 'blok' && (
+                        <div>
+                          <label className="block text-xs font-bold text-emerald-950 mb-1">
+                            Target Penyemprotan (Jumlah Blok)
+                          </label>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="number"
+                              step="0.1"
+                              min="0"
+                              value={targetBlok}
+                              onChange={(e) => setTargetBlok(Math.max(0, parseFloat(e.target.value) || 0))}
+                              className="w-full bg-white border border-emerald-300 rounded-lg px-3 py-2 font-bold text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                            />
+                            <span className="text-xs font-bold text-emerald-800 whitespace-nowrap">
+                              Blok ({fmt(targetBlok * params.luasBlok, 1)} Ha)
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
+                      {mode === 'luas' && (
+                        <div>
+                          <label className="block text-xs font-bold text-emerald-950 mb-1">
+                            Target Luas Lahan (Hektar)
+                          </label>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="number"
+                              step="0.5"
+                              min="0"
+                              value={targetLuas}
+                              onChange={(e) => setTargetLuas(Math.max(0, parseFloat(e.target.value) || 0))}
+                              className="w-full bg-white border border-emerald-300 rounded-lg px-3 py-2 font-bold text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                            />
+                            <span className="text-xs font-bold text-emerald-800 whitespace-nowrap">
+                              Ha ({fmt(calc.totalBlok, 2)} Blok)
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
+                      {mode === 'hk' && (
+                        <div>
+                          <label className="block text-xs font-bold text-emerald-950 mb-1">
+                            Jumlah Anggota Hadir Hari Ini (HK)
+                          </label>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="number"
+                              step="1"
+                              min="0"
+                              value={availHk}
+                              onChange={(e) => setAvailHk(Math.max(0, parseFloat(e.target.value) || 0))}
+                              className="w-full bg-white border border-emerald-300 rounded-lg px-3 py-2 font-bold text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                            />
+                            <span className="text-xs font-bold text-emerald-800 whitespace-nowrap">
+                              HK (Max {fmtInt(calc.totalPokok)} pkk)
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
+                      {mode === 'pokok' && (
+                        <div>
+                          <label className="block text-xs font-bold text-emerald-950 mb-1">
+                            Target / Hasil Sensus Pokok Berbunga
+                          </label>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="number"
+                              step="10"
+                              min="0"
+                              value={targetPokok}
+                              onChange={(e) => setTargetPokok(Math.max(0, parseFloat(e.target.value) || 0))}
+                              className="w-full bg-white border border-emerald-300 rounded-lg px-3 py-2 font-bold text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                            />
+                            <span className="text-xs font-bold text-emerald-800 whitespace-nowrap">
+                              Pokok ({fmt(calc.totalHa, 1)} Ha)
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
+                      {mode === 'bahan' && (
+                        <div className="space-y-2.5">
+                          <label className="block text-xs font-bold text-emerald-950">
+                            Cek Kemampuan Berdasarkan Stok Bahan Kimia:
+                          </label>
+                          <div className="grid grid-cols-2 gap-2">
+                            <select
+                              value={bahanType}
+                              onChange={(e) => setBahanType(e.target.value)}
+                              className="bg-white border border-emerald-300 rounded-lg px-2.5 py-2 text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                            >
+                              <option value="naa">NAA Murni (gram)</option>
+                              <option value="alkohol">Alkohol 96% (Liter)</option>
+                              <option value="tween">Tween 80 (mL)</option>
+                              <option value="adjuvant">Adjuvant (mL)</option>
+                            </select>
+                            <input
+                              type="number"
+                              step="1"
+                              min="0"
+                              value={bahanQty}
+                              onChange={(e) => setBahanQty(Math.max(0, parseFloat(e.target.value) || 0))}
+                              className="bg-white border border-emerald-300 rounded-lg px-3 py-2 font-bold text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {mode === 'wadah' && (
+                        <div className="space-y-2.5">
+                          <label className="block text-xs font-bold text-emerald-950">
+                            Cek Kemampuan Berdasarkan Jumlah Wadah / Larutan:
+                          </label>
+                          <div className="grid grid-cols-2 gap-2">
+                            <select
+                              value={wadahType}
+                              onChange={(e) => setWadahType(e.target.value)}
+                              className="bg-white border border-emerald-300 rounded-lg px-2.5 py-2 text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                            >
+                              <option value="drum">Drum Encer ({params.drumEncerL} L)</option>
+                              <option value="stok">Jerigen Stok ({params.jerigenStokL} L)</option>
+                              <option value="langsir">Jerigen Langsir ({params.jerigenLangsirL} L)</option>
+                              <option value="kap">Tangki / Kap ({params.kapasitasKapL} L)</option>
+                            </select>
+                            <input
+                              type="number"
+                              step="1"
+                              min="0"
+                              value={wadahQty}
+                              onChange={(e) => setWadahQty(Math.max(0, parseFloat(e.target.value) || 0))}
+                              className="bg-white border border-emerald-300 rounded-lg px-3 py-2 font-bold text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </section>
+
+                {/* Card 2: Ketentuan Lapangan Editable */}
+                <section className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
+                  <div className="bg-slate-800 text-white px-4 py-3 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Icon name="settings-2" size={16} className="text-amber-400" />
+                      <h2 className="font-bold text-sm">2. Ketentuan & Standar (Editable)</h2>
+                    </div>
+                    <span className="text-[11px] text-slate-300">Ubah sesuai aktual</span>
+                  </div>
+
+                  <div className="p-4 space-y-4 text-xs">
+                    {/* Group A: Agronomi */}
+                    <div>
+                      <h3 className="font-bold text-slate-700 uppercase tracking-wider text-[11px] mb-2 flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+                        Agronomi & Populasi
+                      </h3>
+                      <div className="grid grid-cols-3 gap-2.5">
+                        <ParamInput
+                          label="Luas 1 Blok"
+                          unit="Ha"
+                          value={params.luasBlok}
+                          onChange={(v) => handleParamChange('luasBlok', v)}
+                        />
+                        <ParamInput
+                          label="Kerapatan"
+                          unit="pkk/Ha"
+                          value={params.populasiHa}
+                          onChange={(v) => handleParamChange('populasiHa', v)}
+                        />
+                        <ParamInput
+                          label="Bunga Betina"
+                          unit="bunga/pkk"
+                          step="0.1"
+                          value={params.bungaPerPokok}
+                          onChange={(v) => handleParamChange('bungaPerPokok', v)}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Group B: Dosis & Formulasi */}
+                    <div className="pt-2 border-t border-slate-100">
+                      <h3 className="font-bold text-slate-700 uppercase tracking-wider text-[11px] mb-2 flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-purple-500"></span>
+                        Dosis & Formulasi Larutan
+                      </h3>
+                      <div className="grid grid-cols-3 gap-2.5 mb-2.5">
+                        <ParamInput
+                          label="Dosis / Bunga"
+                          unit="mL"
+                          value={params.dosisMlBunga}
+                          onChange={(v) => handleParamChange('dosisMlBunga', v)}
+                        />
+                        <ParamInput
+                          label="Target Semprot"
+                          unit="ppm"
+                          value={params.konsentrasiTargetPpm}
+                          onChange={(v) => handleParamChange('konsentrasiTargetPpm', v)}
+                        />
+                        <ParamInput
+                          label="Larutan Stok"
+                          unit="ppm"
+                          value={params.konsentrasiStokPpm}
+                          onChange={(v) => handleParamChange('konsentrasiStokPpm', v)}
+                        />
+                      </div>
+                      <div className="grid grid-cols-4 gap-2">
+                        <ParamInput
+                          label={`NAA / ${params.dosisMlBunga}mL`}
+                          unit="gr"
+                          step="0.05"
+                          value={params.naaGrPer200ml}
+                          onChange={(v) => handleParamChange('naaGrPer200ml', v)}
+                        />
+                        <ParamInput
+                          label="Alkohol 96%"
+                          unit="%"
+                          step="0.1"
+                          value={params.alkoholPct}
+                          onChange={(v) => handleParamChange('alkoholPct', v)}
+                        />
+                        <ParamInput
+                          label="Tween 80"
+                          unit="%"
+                          step="0.05"
+                          value={params.tweenPct}
+                          onChange={(v) => handleParamChange('tweenPct', v)}
+                        />
+                        <ParamInput
+                          label="Adjuvant"
+                          unit="%"
+                          step="0.05"
+                          value={params.adjuvantPct}
+                          onChange={(v) => handleParamChange('adjuvantPct', v)}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Group C: Wadah & Logistik */}
+                    <div className="pt-2 border-t border-slate-100">
+                      <h3 className="font-bold text-slate-700 uppercase tracking-wider text-[11px] mb-2 flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-amber-500"></span>
+                        Kapasitas Wadah Logistik
+                      </h3>
+                      <div className="grid grid-cols-4 gap-2">
+                        <ParamInput
+                          label="Jrg Stok"
+                          unit="L"
+                          value={params.jerigenStokL}
+                          onChange={(v) => handleParamChange('jerigenStokL', v)}
+                        />
+                        <ParamInput
+                          label="Drum Encer"
+                          unit="L"
+                          value={params.drumEncerL}
+                          onChange={(v) => handleParamChange('drumEncerL', v)}
+                        />
+                        <ParamInput
+                          label="Jrg Langsir"
+                          unit="L"
+                          value={params.jerigenLangsirL}
+                          onChange={(v) => handleParamChange('jerigenLangsirL', v)}
+                        />
+                        <ParamInput
+                          label="Kap / Tangki"
+                          unit="L"
+                          value={params.kapasitasKapL}
+                          onChange={(v) => handleParamChange('kapasitasKapL', v)}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Group D: Tenaga Kerja */}
+                    <div className="pt-2 border-t border-slate-100">
+                      <h3 className="font-bold text-slate-700 uppercase tracking-wider text-[11px] mb-2 flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-rose-500"></span>
+                        Norma Tenaga Kerja (HK)
+                      </h3>
+                      <div className="grid grid-cols-3 gap-2.5">
+                        <ParamInput
+                          label="Output / HK"
+                          unit="pkk/HK"
+                          value={params.outputPokokHk}
+                          onChange={(v) => handleParamChange('outputPokokHk', v)}
+                        />
+                        <ParamInput
+                          label="Jam Kerja"
+                          unit="jam/HK"
+                          step="0.5"
+                          value={params.jamKerjaHk}
+                          onChange={(v) => handleParamChange('jamKerjaHk', v)}
+                        />
+                        <ParamInput
+                          label="Semprot 1 Bunga"
+                          unit="detik"
+                          value={params.waktuSemprotDetik}
+                          onChange={(v) => handleParamChange('waktuSemprotDetik', v)}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </section>
+              </div>
+
+              {/* RIGHT COLUMN: Output Cards + Tabs */}
+              <div className="lg:col-span-7 space-y-5">
+                {/* 4 Hero KPI Cards */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <KpiCard
+                    title="Cakupan Lahan"
+                    main={`${fmt(calc.totalHa, 1)} Ha`}
+                    sub={`${fmt(calc.totalBlok, 2)} Blok • ${fmtInt(calc.totalPokok)} pkk`}
+                    color="emerald"
+                  />
+                  <KpiCard
+                    title={`Larutan ${params.konsentrasiTargetPpm} ppm`}
+                    main={`${fmt(calc.totalLarutanL, 0)} L`}
+                    sub={`Stok ${params.konsentrasiStokPpm} ppm: ${fmt(calc.totalStokL, 1)} L`}
+                    color="blue"
+                  />
+                  <KpiCard
+                    title="Bahan Aktif NAA"
+                    main={`${fmt(calc.reqNaaGr, 0)} gr`}
+                    sub={`${fmt(calc.reqNaaGr / 1000, 2)} kg • ${fmtInt(calc.totalBunga)} bunga`}
+                    color="purple"
+                  />
+                  <KpiCard
+                    title="Kebutuhan HK"
+                    main={`${Math.ceil(calc.reqHk)} HK`}
+                    sub={`Exact: ${fmt(calc.reqHk, 1)} HK • ${fmt(calc.kapPerHk, 1)} kap/HK`}
+                    color="rose"
+                  />
+                </div>
+
+                {/* Tab Navigation */}
+                <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
+                  <div className="flex border-b border-slate-200 bg-slate-100/70 p-1.5 gap-1.5">
+                    <button
+                      onClick={() => setActiveTab('dashboard')}
+                      className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                        activeTab === 'dashboard'
+                          ? 'bg-white text-emerald-900 shadow-xs border border-slate-200'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <Icon name="clipboard-list" size={15} />
+                      <span>Rincian Kebutuhan & Takaran</span>
+                    </button>
+                    <button
+                      onClick={() => setActiveTab('mindmap')}
+                      className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                        activeTab === 'mindmap'
+                          ? 'bg-white text-emerald-900 shadow-xs border border-slate-200'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <Icon name="network" size={15} />
+                      <span>Mind Map Alur Terhubung</span>
+                    </button>
+                  </div>
+
+                  {activeTab === 'dashboard' ? (
+                    <div className="p-4 space-y-5">
+                      {/* Section A: Kebutuhan Bahan Kimia & SOP Pencampuran */}
+                      <div>
+                        <h3 className="font-bold text-sm text-slate-800 mb-2.5 flex items-center gap-2">
+                          <Icon name="flask-conical" size={16} className="text-purple-600" />
+                          <span>Kebutuhan Bahan Kimia & Panduan Racik</span>
+                        </h3>
+                        <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                          <table className="w-full text-xs text-left">
+                            <thead className="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                              <tr>
+                                <th className="py-2.5 px-3">Komponen Bahan</th>
+                                <th className="py-2.5 px-3">Konsentrasi</th>
+                                <th className="py-2.5 px-3">Per 1 Jrg Stok ({params.jerigenStokL} L)</th>
+                                <th className="py-2.5 px-3 text-right">Total Kebutuhan</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              <tr className="hover:bg-slate-50/70">
+                                <td className="py-2.5 px-3 font-bold text-slate-800">NAA Murni (Bahan Aktif)</td>
+                                <td className="py-2.5 px-3 text-slate-600">
+                                  {params.naaGrPer200ml} gr / {params.dosisMlBunga} mL
+                                </td>
+                                <td className="py-2.5 px-3 font-semibold text-purple-700">
+                                  {fmt(calc.stokPerJerigenNaaGr, 1)} gram
+                                </td>
+                                <td className="py-2.5 px-3 text-right font-bold text-slate-900">
+                                  {fmt(calc.reqNaaGr, 1)} gr ({fmt(calc.reqNaaGr / 1000, 2)} kg)
+                                </td>
+                              </tr>
+                              <tr className="hover:bg-slate-50/70">
+                                <td className="py-2.5 px-3 font-bold text-slate-800">Alkohol 96% (Pelarut)</td>
+                                <td className="py-2.5 px-3 text-slate-600">{params.alkoholPct}%</td>
+                                <td className="py-2.5 px-3 font-semibold text-purple-700">
+                                  {fmt(calc.stokPerJerigenAlkoholL, 2)} Liter
+                                </td>
+                                <td className="py-2.5 px-3 text-right font-bold text-slate-900">
+                                  {fmt(calc.reqAlkoholL, 2)} Liter
+                                </td>
+                              </tr>
+                              <tr className="hover:bg-slate-50/70">
+                                <td className="py-2.5 px-3 font-bold text-slate-800">Tween 80 (Emulsifier)</td>
+                                <td className="py-2.5 px-3 text-slate-600">{params.tweenPct}%</td>
+                                <td className="py-2.5 px-3 font-semibold text-purple-700">
+                                  {fmt(calc.stokPerJerigenTweenMl, 0)} mL
+                                </td>
+                                <td className="py-2.5 px-3 text-right font-bold text-slate-900">
+                                  {fmtInt(calc.reqTweenMl)} mL ({fmt(calc.reqTweenMl / 1000, 2)} L)
+                                </td>
+                              </tr>
+                              <tr className="hover:bg-slate-50/70">
+                                <td className="py-2.5 px-3 font-bold text-slate-800">Adjuvant (Perata)</td>
+                                <td className="py-2.5 px-3 text-slate-600">{params.adjuvantPct}%</td>
+                                <td className="py-2.5 px-3 font-semibold text-purple-700">
+                                  {fmt(calc.stokPerJerigenAdjMl, 0)} mL
+                                </td>
+                                <td className="py-2.5 px-3 text-right font-bold text-slate-900">
+                                  {fmtInt(calc.reqAdjuvantMl)} mL ({fmt(calc.reqAdjuvantMl / 1000, 2)} L)
+                                </td>
+                              </tr>
+                              <tr className="bg-blue-50/40">
+                                <td className="py-2.5 px-3 font-bold text-slate-800">Air Bersih (Pengencer)</td>
+                                <td className="py-2.5 px-3 text-slate-600">Pelarut akhir</td>
+                                <td className="py-2.5 px-3 text-slate-600">Tera s/d {params.jerigenStokL} L</td>
+                                <td className="py-2.5 px-3 text-right font-bold text-blue-900">
+                                  ± {fmt(calc.reqAirL, 1)} Liter
+                                </td>
+                              </tr>
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+
+                      {/* Section B: Logistik Wadah & Konversi */}
+                      <div>
+                        <h3 className="font-bold text-sm text-slate-800 mb-2.5 flex items-center gap-2">
+                          <Icon name="package" size={16} className="text-amber-600" />
+                          <span>Rantai Logistik Wadah & Langsir</span>
+                        </h3>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <LogisticsBox
+                            step="Tahap 1 • Gudang / Basecamp"
+                            title={`Jerigen Racik Stok (${params.jerigenStokL} L)`}
+                            count={`${Math.ceil(calc.reqJerigenStok)} jerigen`}
+                            exact={`Kebutuhan presisi: ${fmt(calc.reqJerigenStok, 2)} jerigen (${fmt(calc.totalStokL, 1)} L stok)`}
+                          />
+                          <LogisticsBox
+                            step="Tahap 2 • Titik Kumpul (TPH)"
+                            title={`Drum Pengenceran (${params.drumEncerL} L)`}
+                            count={`${Math.ceil(calc.reqDrumEncer)} drum`}
+                            exact={`1 drum = ${fmt(calc.stokPerDrumL, 1)} L stok + ${fmt(calc.airPerDrumL, 1)} L air bersih`}
+                          />
+                          <LogisticsBox
+                            step="Tahap 3 • Distribusi Pasar Pikul"
+                            title={`Jerigen Langsir (${params.jerigenLangsirL} L)`}
+                            count={`${Math.ceil(calc.reqJerigenLangsir)} jerigen`}
+                            exact={`Kebutuhan presisi: ${fmt(calc.reqJerigenLangsir, 2)} jerigen (${fmt(calc.totalLarutanL, 1)} L)`}
+                          />
+                          <LogisticsBox
+                            step="Tahap 4 • Aplikasi Pokok"
+                            title={`Pengisian Kap / Tangki (${params.kapasitasKapL} L)`}
+                            count={`${Math.ceil(calc.reqKap)} kali isi kap`}
+                            exact={`1 kap menyemprot ±${fmtInt(calc.bungaPerKap)} bunga (${fmt(calc.bungaPerKap / (params.bungaPerPokok || 1), 1)} pokok)`}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Section C: Analisa Waktu Kerja per HK */}
+                      <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                          <h4 className="font-bold text-xs text-slate-800 flex items-center gap-1.5">
+                            <Icon name="clock" size={15} className="text-rose-600" />
+                            <span>Analisa Beban & Waktu Kerja per 1 HK ({params.jamKerjaHk} Jam)</span>
+                          </h4>
+                          <span className="text-[11px] font-bold bg-rose-100 text-rose-800 px-2 py-0.5 rounded-full">
+                            {fmtInt(calc.bungaPerHk)} bunga / HK ({fmt(calc.larutanPerHk, 1)} L)
+                          </span>
+                        </div>
+
+                        <div className="w-full h-3 bg-slate-200 rounded-full overflow-hidden flex my-2">
+                          <div
+                            style={{ width: `${calc.efisiensiSemprotPct}%` }}
+                            className="bg-emerald-600 h-full transition-all duration-300"
+                            title="Waktu Semprot Murni"
+                          />
+                          <div
+                            style={{ width: `${100 - calc.efisiensiSemprotPct}%` }}
+                            className="bg-amber-400 h-full transition-all duration-300"
+                            title="Waktu Jalan & Refill Kap"
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap justify-between text-[11px] text-slate-600 gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <span className="w-2.5 h-2.5 rounded-xs bg-emerald-600 inline-block"></span>
+                            <span>
+                              Semprot Murni: <strong>{fmt(calc.waktuSemprotMenitHk, 0)} menit</strong> ({fmt(calc.waktuSemprotJamHk, 2)} jam)
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="w-2.5 h-2.5 rounded-xs bg-amber-400 inline-block"></span>
+                            <span>
+                              Jalan, Cari Bunga & Refill ({fmt(calc.kapPerHk, 1)} kap):{' '}
+                              <strong>{fmt(calc.waktuMobilisasiJamHk, 2)} jam</strong>
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    /* TAB 2: MIND MAP GENERATOR & INTERACTIVE SVG */
+                    <div className="p-4 space-y-3.5">
+                      {/* Toolbar: Filter Cabang + Zoom + Export PNG/SVG */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 p-2.5 rounded-xl">
+                        <div className="flex flex-wrap items-center gap-1">
+                          {[
+                            { id: 'all', label: 'Semua Alur' },
+                            { id: 'kebun', label: '1. Kebun' },
+                            { id: 'larutan', label: '2. Larutan' },
+                            { id: 'kimia', label: '3. Kimia' },
+                            { id: 'logistik', label: '4. Logistik' },
+                            { id: 'hk', label: '5. Tenaga HK' },
+                          ].map((f) => (
+                            <button
+                              key={f.id}
+                              onClick={() => {
+                                setBranchFilter(f.id);
+                                if (f.id !== 'all') setSelectedNode(f.id);
+                              }}
+                              className={`text-[11px] font-bold px-2.5 py-1.5 rounded-lg transition cursor-pointer ${
+                                branchFilter === f.id
+                                  ? 'bg-emerald-700 text-white shadow-xs'
+                                  : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              {f.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <div className="flex items-center bg-white border border-slate-200 rounded-lg overflow-hidden">
+                            <button
+                              onClick={() => setMapZoom((z) => Math.max(0.75, +(z - 0.15).toFixed(2)))}
+                              className="p-1.5 hover:bg-slate-100 text-slate-600 cursor-pointer"
+                              title="Perkecil"
+                            >
+                              <Icon name="zoom-out" size={14} />
+                            </button>
+                            <span className="text-[11px] font-bold px-1.5 text-slate-700">
+                              {Math.round(mapZoom * 100)}%
+                            </span>
+                            <button
+                              onClick={() => setMapZoom((z) => Math.min(1.45, +(z + 0.15).toFixed(2)))}
+                              className="p-1.5 hover:bg-slate-100 text-slate-600 cursor-pointer"
+                              title="Perbesar"
+                            >
+                              <Icon name="zoom-in" size={14} />
+                            </button>
+                          </div>
+
+                          <button
+                            onClick={handleExportMindMapPng}
+                            disabled={isExporting}
+                            className="flex items-center gap-1.5 text-[11px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg shadow-xs transition cursor-pointer"
+                            title="Generate & Download Mind Map sebagai gambar PNG HD"
+                          >
+                            <Icon name="download" size={14} />
+                            <span>{isExporting ? 'Generating...' : 'Download PNG (HD)'}</span>
+                          </button>
+
+                          <button
+                            onClick={handleExportMindMapSvg}
+                            className="flex items-center gap-1 text-[11px] font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 px-2.5 py-1.5 rounded-lg transition cursor-pointer"
+                            title="Download Vector SVG"
+                          >
+                            <span>SVG</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Pure SVG Interactive Mind Map Canvas */}
+                      <div className="bg-slate-50 border border-slate-200 rounded-2xl overflow-auto max-h-[540px]">
+                        <div
+                          style={{
+                            transform: `scale(${mapZoom})`,
+                            transformOrigin: 'top left',
+                            width: `${100 / mapZoom}%`,
+                          }}
+                        >
+                          <svg
+                            ref={mindMapSvgRef}
+                            viewBox="0 0 1120 650"
+                            className="w-full h-auto block select-none"
+                            style={{ fontFamily: 'Inter, system-ui, -apple-system, sans-serif' }}
+                          >
+                            <defs>
+                              <pattern id="dotGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+                                <circle cx="2" cy="2" r="1" fill="#cbd5e1" opacity="0.6" />
+                              </pattern>
+                              <marker id="arrowGreen" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                                <path d="M0,1 L7,4 L0,7 Z" fill="#10b981" />
+                              </marker>
+                              <marker id="arrowBlue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                                <path d="M0,1 L7,4 L0,7 Z" fill="#3b82f6" />
+                              </marker>
+                              <marker id="arrowPurple" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                                <path d="M0,1 L7,4 L0,7 Z" fill="#a855f7" />
+                              </marker>
+                              <marker id="arrowAmber" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                                <path d="M0,1 L7,4 L0,7 Z" fill="#f59e0b" />
+                              </marker>
+                              <marker id="arrowRose" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                                <path d="M0,1 L7,4 L0,7 Z" fill="#f43f5e" />
+                              </marker>
+                              <marker id="arrowSlate" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+                                <path d="M0,1 L6,3.5 L0,6 Z" fill="#64748b" />
+                              </marker>
+                            </defs>
+
+                            <rect width="1120" height="650" fill="#f8fafc" />
+                            <rect width="1120" height="650" fill="url(#dotGrid)" />
+
+                            {/* Header Title Banner inside SVG for Export */}
+                            <rect x="24" y="16" width="1072" height="44" rx="10" fill="#ffffff" stroke="#e2e8f0" strokeWidth="1.5" />
+                            <text x="42" y="43" fontSize="14" fontWeight="800" fill="#064e3b">
+                              MIND MAP OPERASIONAL SEMPROT NAA ({params.konsentrasiTargetPpm} PPM)
+                            </text>
+                            <text x="1078" y="43" fontSize="12" fontWeight="600" fill="#475569" textAnchor="end">
+                              Target: {fmt(calc.totalBlok, 2)} Blok ({fmt(calc.totalHa, 1)} Ha) • {fmtInt(calc.totalPokok)} Pokok • {Math.ceil(calc.reqHk)} HK
+                            </text>
+
+                            {/* Connecting Curved Edges from Center Hub (560, 270) */}
+                            <path
+                              d="M 445 245 C 370 245, 355 155, 292 155"
+                              fill="none"
+                              stroke="#10b981"
+                              strokeWidth={selectedNode === 'kebun' ? 3.5 : 2.2}
+                              opacity={isBranchActive('kebun') ? 1 : 0.2}
+                              markerEnd="url(#arrowGreen)"
+                            />
+                            <path
+                              d="M 445 295 C 370 295, 355 375, 292 375"
+                              fill="none"
+                              stroke="#f43f5e"
+                              strokeWidth={selectedNode === 'hk' ? 3.5 : 2.2}
+                              opacity={isBranchActive('hk') ? 1 : 0.2}
+                              markerEnd="url(#arrowRose)"
+                            />
+                            <path
+                              d="M 675 232 C 745 232, 765 135, 828 135"
+                              fill="none"
+                              stroke="#3b82f6"
+                              strokeWidth={selectedNode === 'larutan' ? 3.5 : 2.2}
+                              opacity={isBranchActive('larutan') ? 1 : 0.2}
+                              markerEnd="url(#arrowBlue)"
+                            />
+                            <path
+                              d="M 675 270 L 828 270"
+                              fill="none"
+                              stroke="#a855f7"
+                              strokeWidth={selectedNode === 'kimia' ? 3.5 : 2.2}
+                              opacity={isBranchActive('kimia') ? 1 : 0.2}
+                              markerEnd="url(#arrowPurple)"
+                            />
+                            <path
+                              d="M 675 308 C 745 308, 765 405, 828 405"
+                              fill="none"
+                              stroke="#f59e0b"
+                              strokeWidth={selectedNode === 'logistik' ? 3.5 : 2.2}
+                              opacity={isBranchActive('logistik') ? 1 : 0.2}
+                              markerEnd="url(#arrowAmber)"
+                            />
+
+                            {/* Cross-link Kebun -> Larutan */}
+                            <path
+                              d="M 290 100 C 520 68, 620 68, 828 105"
+                              fill="none"
+                              stroke="#94a3b8"
+                              strokeWidth="1.5"
+                              strokeDasharray="5,4"
+                              opacity={branchFilter === 'all' ? 0.85 : 0.2}
+                              markerEnd="url(#arrowSlate)"
+                            />
+                            <rect x="478" y="69" width="164" height="20" rx="10" fill="#ffffff" stroke="#cbd5e1" opacity={branchFilter === 'all' ? 1 : 0.2} />
+                            <text x="560" y="83" fontSize="10" fontWeight="700" fill="#475569" textAnchor="middle" opacity={branchFilter === 'all' ? 1 : 0.2}>
+                              × {params.dosisMlBunga} mL / bunga
+                            </text>
+
+                            {/* CENTER ROOT HUB */}
+                            <g transform="translate(445, 205)">
+                              <rect
+                                width="230"
+                                height="130"
+                                rx="18"
+                                fill="#064e3b"
+                                stroke="#10b981"
+                                strokeWidth="3"
+                              />
+                              <text x="115" y="28" fontSize="10" fontWeight="800" fill="#6ee7b7" textAnchor="middle" letterSpacing="1">
+                                PUSAT TARGET OPERASIONAL
+                              </text>
+                              <text x="115" y="57" fontSize="22" fontWeight="800" fill="#ffffff" textAnchor="middle">
+                                {fmt(calc.totalBlok, 2)} BLOK
+                              </text>
+                              <text x="115" y="79" fontSize="13" fontWeight="700" fill="#a7f3d0" textAnchor="middle">
+                                {fmt(calc.totalHa, 1)} Ha • {fmtInt(calc.totalPokok)} Pokok
+                              </text>
+                              <line x1="25" y1="93" x2="205" y2="93" stroke="#047857" strokeWidth="1.5" />
+                              <text x="115" y="112" fontSize="11" fontWeight="600" fill="#ecfdf5" textAnchor="middle">
+                                {fmtInt(calc.totalBunga)} Bunga Betina
+                              </text>
+                            </g>
+
+                            {/* NODE 1: KEBUN & POPULASI */}
+                            <g
+                              transform="translate(26, 85)"
+                              onClick={() => setSelectedNode('kebun')}
+                              style={{ cursor: 'pointer', opacity: isBranchActive('kebun') ? 1 : 0.25 }}
+                            >
+                              <rect
+                                width="262"
+                                height="145"
+                                rx="14"
+                                fill="#ffffff"
+                                stroke={selectedNode === 'kebun' ? '#059669' : '#a7f3d0'}
+                                strokeWidth={selectedNode === 'kebun' ? 3 : 2}
+                              />
+                              <rect width="262" height="30" rx="14" fill="#ecfdf5" />
+                              <text x="14" y="20" fontSize="11" fontWeight="800" fill="#065f46">
+                                1. TARGET KEBUN & BUNGA
+                              </text>
+                              <text x="14" y="52" fontSize="11" fill="#475569">
+                                Luas 1 Blok: <tspan fontWeight="700" fill="#0f172a">{params.luasBlok} Ha</tspan>
+                              </text>
+                              <text x="14" y="72" fontSize="11" fill="#475569">
+                                Kerapatan: <tspan fontWeight="700" fill="#0f172a">{params.populasiHa} pkk/Ha</tspan>
+                              </text>
+                              <text x="14" y="92" fontSize="11" fill="#475569">
+                                Bunga Betina: <tspan fontWeight="700" fill="#0f172a">{params.bungaPerPokok} bunga/pkk</tspan>
+                              </text>
+                              <line x1="14" y1="104" x2="248" y2="104" stroke="#e2e8f0" />
+                              <text x="14" y="124" fontSize="12" fontWeight="800" fill="#047857">
+                                Total: {fmtInt(calc.totalBunga)} Bunga ({fmt(calc.lPerHa, 0)} L/Ha)
+                              </text>
+                            </g>
+
+                            {/* NODE 5: TENAGA KERJA (HK) */}
+                            <g
+                              transform="translate(26, 300)"
+                              onClick={() => setSelectedNode('hk')}
+                              style={{ cursor: 'pointer', opacity: isBranchActive('hk') ? 1 : 0.25 }}
+                            >
+                              <rect
+                                width="262"
+                                height="155"
+                                rx="14"
+                                fill="#ffffff"
+                                stroke={selectedNode === 'hk' ? '#e11d48' : '#fecdd3'}
+                                strokeWidth={selectedNode === 'hk' ? 3 : 2}
+                              />
+                              <rect width="262" height="30" rx="14" fill="#fff1f2" />
+                              <text x="14" y="20" fontSize="11" fontWeight="800" fill="#9f1239">
+                                5. TENAGA KERJA (HK) & WAKTU
+                              </text>
+                              <text x="14" y="52" fontSize="11" fill="#475569">
+                                Norma Output: <tspan fontWeight="700" fill="#0f172a">{params.outputPokokHk} pkk/HK</tspan>
+                              </text>
+                              <text x="14" y="72" fontSize="11" fill="#475569">
+                                Beban / HK: <tspan fontWeight="700" fill="#0f172a">{fmtInt(calc.bungaPerHk)} bunga ({fmt(calc.kapPerHk, 1)} kap)</tspan>
+                              </text>
+                              <text x="14" y="92" fontSize="11" fill="#475569">
+                                Semprot Murni: <tspan fontWeight="700" fill="#0f172a">{fmt(calc.waktuSemprotMenitHk, 0)} mnt</tspan> + {fmt(calc.waktuMobilisasiJamHk, 1)} jam jalan
+                              </text>
+                              <line x1="14" y1="106" x2="248" y2="106" stroke="#e2e8f0" />
+                              <text x="14" y="130" fontSize="13" fontWeight="800" fill="#be123c">
+                                Butuh: {Math.ceil(calc.reqHk)} HK (Exact: {fmt(calc.reqHk, 1)})
+                              </text>
+                            </g>
+
+                            {/* NODE 2: VOLUME LARUTAN */}
+                            <g
+                              transform="translate(832, 74)"
+                              onClick={() => setSelectedNode('larutan')}
+                              style={{ cursor: 'pointer', opacity: isBranchActive('larutan') ? 1 : 0.25 }}
+                            >
+                              <rect
+                                width="262"
+                                height="122"
+                                rx="14"
+                                fill="#ffffff"
+                                stroke={selectedNode === 'larutan' ? '#2563eb' : '#bfdbfe'}
+                                strokeWidth={selectedNode === 'larutan' ? 3 : 2}
+                              />
+                              <rect width="262" height="28" rx="14" fill="#eff6ff" />
+                              <text x="14" y="19" fontSize="11" fontWeight="800" fill="#1e40af">
+                                2. VOLUME LARUTAN & STOK
+                              </text>
+                              <text x="14" y="48" fontSize="11" fill="#475569">
+                                Larutan {params.konsentrasiTargetPpm} ppm: <tspan fontWeight="800" fill="#1d4ed8">{fmt(calc.totalLarutanL, 1)} L</tspan>
+                              </text>
+                              <text x="14" y="68" fontSize="11" fill="#475569">
+                                Stok {params.konsentrasiStokPpm} ppm: <tspan fontWeight="800" fill="#1d4ed8">{fmt(calc.totalStokL, 1)} L</tspan>
+                              </text>
+                              <line x1="14" y1="80" x2="248" y2="80" stroke="#e2e8f0" />
+                              <text x="14" y="102" fontSize="11" fontWeight="700" fill="#1e3a8a">
+                                Rasio Encer: 1 : {fmt(calc.dilutionFactor, 0)} (1 L stok → {fmt(calc.dilutionFactor, 0)} L)
+                              </text>
+                            </g>
+
+                            {/* NODE 3: FORMULASI BAHAN KIMIA */}
+                            <g
+                              transform="translate(832, 208)"
+                              onClick={() => setSelectedNode('kimia')}
+                              style={{ cursor: 'pointer', opacity: isBranchActive('kimia') ? 1 : 0.25 }}
+                            >
+                              <rect
+                                width="262"
+                                height="126"
+                                rx="14"
+                                fill="#ffffff"
+                                stroke={selectedNode === 'kimia' ? '#9333ea' : '#e9d5ff'}
+                                strokeWidth={selectedNode === 'kimia' ? 3 : 2}
+                              />
+                              <rect width="262" height="28" rx="14" fill="#faf5ff" />
+                              <text x="14" y="19" fontSize="11" fontWeight="800" fill="#6b21a8">
+                                3. KEBUTUHAN BAHAN KIMIA
+                              </text>
+                              <text x="14" y="48" fontSize="11" fill="#475569">
+                                NAA Murni: <tspan fontWeight="800" fill="#6b21a8">{fmt(calc.reqNaaGr, 1)} gr ({fmt(calc.reqNaaGr / 1000, 2)} kg)</tspan>
+                              </text>
+                              <text x="14" y="67" fontSize="11" fill="#475569">
+                                Alkohol 96% ({params.alkoholPct}%): <tspan fontWeight="700" fill="#0f172a">{fmt(calc.reqAlkoholL, 2)} L</tspan>
+                              </text>
+                              <text x="14" y="86" fontSize="11" fill="#475569">
+                                Tween 80 ({params.tweenPct}%): <tspan fontWeight="700" fill="#0f172a">{fmtInt(calc.reqTweenMl)} mL</tspan>
+                              </text>
+                              <text x="14" y="105" fontSize="11" fill="#475569">
+                                Adjuvant ({params.adjuvantPct}%): <tspan fontWeight="700" fill="#0f172a">{fmtInt(calc.reqAdjuvantMl)} mL</tspan>
+                              </text>
+                            </g>
+
+                            {/* NODE 4: LOGISTIK WADAH */}
+                            <g
+                              transform="translate(832, 346)"
+                              onClick={() => setSelectedNode('logistik')}
+                              style={{ cursor: 'pointer', opacity: isBranchActive('logistik') ? 1 : 0.25 }}
+                            >
+                              <rect
+                                width="262"
+                                height="126"
+                                rx="14"
+                                fill="#ffffff"
+                                stroke={selectedNode === 'logistik' ? '#d97706' : '#fde68a'}
+                                strokeWidth={selectedNode === 'logistik' ? 3 : 2}
+                              />
+                              <rect width="262" height="28" rx="14" fill="#fffbeb" />
+                              <text x="14" y="19" fontSize="11" fontWeight="800" fill="#92400e">
+                                4. LOGISTIK WADAH & LANGSIR
+                              </text>
+                              <text x="14" y="48" fontSize="11" fill="#475569">
+                                Jrg Racik Stok ({params.jerigenStokL} L): <tspan fontWeight="800" fill="#b45309">{Math.ceil(calc.reqJerigenStok)} jrg</tspan>
+                              </text>
+                              <text x="14" y="67" fontSize="11" fill="#475569">
+                                Drum Encer ({params.drumEncerL} L): <tspan fontWeight="800" fill="#b45309">{Math.ceil(calc.reqDrumEncer)} drum</tspan>
+                              </text>
+                              <text x="14" y="86" fontSize="11" fill="#475569">
+                                Jrg Langsir ({params.jerigenLangsirL} L): <tspan fontWeight="800" fill="#b45309">{Math.ceil(calc.reqJerigenLangsir)} jrg</tspan>
+                              </text>
+                              <text x="14" y="105" fontSize="11" fill="#475569">
+                                Pengisian Kap ({params.kapasitasKapL} L): <tspan fontWeight="800" fill="#b45309">{Math.ceil(calc.reqKap)} kap</tspan>
+                              </text>
+                            </g>
+
+                            {/* BOTTOM WORKFLOW PIPELINE */}
+                            <g transform="translate(26, 492)" opacity={branchFilter === 'all' || branchFilter === 'logistik' ? 1 : 0.35}>
+                              <rect width="1068" height="136" rx="14" fill="#ffffff" stroke="#cbd5e1" strokeWidth="1.5" />
+                              <text x="18" y="24" fontSize="11" fontWeight="800" fill="#334155" letterSpacing="0.5">
+                                RANTAI EKSEKUSI LAPANGAN (GUDANG → TPH → POKOK)
+                              </text>
+
+                              {/* Step 1 */}
+                              <rect x="18" y="38" width="232" height="82" rx="10" fill="#faf5ff" stroke="#d8b4fe" />
+                              <text x="30" y="57" fontSize="10" fontWeight="800" fill="#7e22ce">TAHAP 1 • RACIK STOK ({params.jerigenStokL} L)</text>
+                              <text x="30" y="75" fontSize="11" fontWeight="700" fill="#0f172a">{Math.ceil(calc.reqJerigenStok)} Jerigen Stok</text>
+                              <text x="30" y="92" fontSize="10" fill="#475569">@ {fmt(calc.stokPerJerigenNaaGr, 0)}g NAA + {fmt(calc.stokPerJerigenAlkoholL, 2)}L Alk</text>
+                              <text x="30" y="107" fontSize="10" fill="#475569">+ {fmt(calc.stokPerJerigenTweenMl, 0)}mL Tween + {fmt(calc.stokPerJerigenAdjMl, 0)}mL Adj</text>
+
+                              <path d="M 254 79 L 280 79" stroke="#64748b" strokeWidth="2" markerEnd="url(#arrowSlate)" />
+
+                              {/* Step 2 */}
+                              <rect x="284" y="38" width="232" height="82" rx="10" fill="#eff6ff" stroke="#93c5fd" />
+                              <text x="296" y="57" fontSize="10" fontWeight="800" fill="#1d4ed8">TAHAP 2 • DRUM ENCER ({params.drumEncerL} L)</text>
+                              <text x="296" y="75" fontSize="11" fontWeight="700" fill="#0f172a">{Math.ceil(calc.reqDrumEncer)} Drum ({params.konsentrasiTargetPpm} ppm)</text>
+                              <text x="296" y="92" fontSize="10" fill="#475569">1 Drum = {fmt(calc.stokPerDrumL, 1)} L Larutan Stok</text>
+                              <text x="296" y="107" fontSize="10" fill="#475569">+ {fmt(calc.airPerDrumL, 1)} L Air Bersih</text>
+
+                              <path d="M 520 79 L 546 79" stroke="#64748b" strokeWidth="2" markerEnd="url(#arrowSlate)" />
+
+                              {/* Step 3 */}
+                              <rect x="550" y="38" width="232" height="82" rx="10" fill="#fffbeb" stroke="#fcd34d" />
+                              <text x="562" y="57" fontSize="10" fontWeight="800" fill="#b45309">TAHAP 3 • LANGSIR ({params.jerigenLangsirL} L)</text>
+                              <text x="562" y="75" fontSize="11" fontWeight="700" fill="#0f172a">{Math.ceil(calc.reqJerigenLangsir)} Jerigen Langsir</text>
+                              <text x="562" y="92" fontSize="10" fill="#475569">Total Volume: {fmt(calc.totalLarutanL, 1)} L</text>
+                              <text x="562" y="107" fontSize="10" fill="#475569">Drop di pasar pikul / TPH blok</text>
+
+                              <path d="M 786 79 L 812 79" stroke="#64748b" strokeWidth="2" markerEnd="url(#arrowSlate)" />
+
+                              {/* Step 4 */}
+                              <rect x="816" y="38" width="234" height="82" rx="10" fill="#ecfdf5" stroke="#6ee7b7" />
+                              <text x="828" y="57" fontSize="10" fontWeight="800" fill="#047857">TAHAP 4 • SEMPROT KAP ({params.kapasitasKapL} L)</text>
+                              <text x="828" y="75" fontSize="11" fontWeight="700" fill="#0f172a">{Math.ceil(calc.reqKap)} Kap • {Math.ceil(calc.reqHk)} HK</text>
+                              <text x="828" y="92" fontSize="10" fill="#475569">1 Kap = ±{fmtInt(calc.bungaPerKap)} bunga ({params.dosisMlBunga} mL)</text>
+                              <text x="828" y="107" fontSize="10" fill="#475569">Durasi: {params.waktuSemprotDetik} detik / bunga</text>
+                            </g>
+                          </svg>
+                        </div>
+                      </div>
+
+                      {/* Selected Node Detail Inspector */}
+                      <div className="bg-slate-800 text-white rounded-xl p-3.5 text-xs space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-emerald-400">
+                            {mindMapDetails[selectedNode]?.title}
+                          </span>
+                          <span className="text-[11px] bg-slate-700 px-2 py-0.5 rounded-md text-slate-200">
+                            Klik kotak node di peta untuk detail rumus
+                          </span>
+                        </div>
+                        <p className="text-slate-300 font-mono text-[11px]">
+                          Rumus: {mindMapDetails[selectedNode]?.formula}
+                        </p>
+                        <p className="font-bold text-white text-sm">
+                          Hasil: {mindMapDetails[selectedNode]?.result}
+                        </p>
+                        <p className="text-slate-300 text-[11px] leading-relaxed pt-1 border-t border-slate-700">
+                          {mindMapDetails[selectedNode]?.note}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </main>
+        </div>
+      );
+    }
+
+    function ParamInput({ label, unit, value, onChange, step = '1' }) {
+      return (
+        <div className="bg-slate-50 border border-slate-200 rounded-xl p-2 focus-within:border-emerald-500 focus-within:bg-white transition">
+          <label className="block text-[10px] font-semibold text-slate-500 truncate" title={label}>
+            {label}
+          </label>
+          <div className="flex items-baseline gap-1 mt-0.5">
+            <input
+              type="number"
+              step={step}
+              min="0"
+              value={value}
+              onChange={(e) => onChange(e.target.value)}
+              className="w-full bg-transparent font-bold text-xs text-slate-900 focus:outline-none"
+            />
+            <span className="text-[10px] font-medium text-slate-400 shrink-0">{unit}</span>
+          </div>
+        </div>
+      );
+    }
+
+    function KpiCard({ title, main, sub, color }) {
+      const colorMap = {
+        emerald: 'bg-emerald-50 border-emerald-200 text-emerald-950',
+        blue: 'bg-blue-50 border-blue-200 text-blue-950',
+        purple: 'bg-purple-50 border-purple-200 text-purple-950',
+        rose: 'bg-rose-50 border-rose-200 text-rose-950',
+      };
+      return (
+        <div className={`border rounded-2xl p-3.5 shadow-xs ${colorMap[color]}`}>
+          <div className="text-[11px] font-bold opacity-75">{title}</div>
+          <div className="text-xl font-extrabold tracking-tight mt-0.5">{main}</div>
+          <div className="text-[11px] opacity-80 mt-1 truncate">{sub}</div>
+        </div>
+      );
+    }
+
+    function LogisticsBox({ step, title, count, exact }) {
+      return (
+        <div className="border border-slate-200 rounded-xl p-3 bg-white hover:border-amber-300 transition">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-amber-700">{step}</div>
+          <div className="flex items-baseline justify-between mt-1">
+            <span className="font-bold text-xs text-slate-800">{title}</span>
+            <span className="font-extrabold text-sm text-slate-900">{count}</span>
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1">{exact}</div>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
