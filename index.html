@@ -23,7 +23,6 @@
     body {
       font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
     }
-    /* Custom scrollbar untuk tabel & diagram */
     ::-webkit-scrollbar {
       width: 6px;
       height: 6px;
@@ -105,8 +104,9 @@
     const CALC_MODES = [
       { id: 'blok', label: 'Target Blok', iconName: 'layers', unit: 'Blok' },
       { id: 'luas', label: 'Target Luas', iconName: 'maximize-2', unit: 'Ha' },
-      { id: 'hk', label: 'Anggota (HK)', iconName: 'users', unit: 'HK' },
       { id: 'pokok', label: 'Jumlah Pokok', iconName: 'sprout', unit: 'Pokok' },
+      { id: 'bunga', label: 'Jumlah Bunga', iconName: 'flower-2', unit: 'Bunga' },
+      { id: 'hk', label: 'Anggota (HK)', iconName: 'users', unit: 'HK' },
       { id: 'bahan', label: 'Stok Bahan', iconName: 'flask-conical', unit: 'Bahan' },
       { id: 'wadah', label: 'Stok Wadah', iconName: 'package', unit: 'Wadah' },
     ];
@@ -118,8 +118,9 @@
       // Target Inputs
       const [targetBlok, setTargetBlok] = useState(1);
       const [targetLuas, setTargetLuas] = useState(27);
-      const [availHk, setAvailHk] = useState(25);
       const [targetPokok, setTargetPokok] = useState(4050);
+      const [targetBunga, setTargetBunga] = useState(10125);
+      const [availHk, setAvailHk] = useState(25);
 
       // Bahan & Wadah Inputs
       const [bahanType, setBahanType] = useState('naa');
@@ -160,8 +161,9 @@
         setMode('blok');
         setTargetBlok(1);
         setTargetLuas(27);
-        setAvailHk(25);
         setTargetPokok(4050);
+        setTargetBunga(10125);
+        setAvailHk(25);
         setBahanQty(1500);
         setWadahQty(10);
       };
@@ -187,10 +189,12 @@
           totalPokok = targetBlok * p.luasBlok * p.populasiHa;
         } else if (mode === 'luas') {
           totalPokok = targetLuas * p.populasiHa;
-        } else if (mode === 'hk') {
-          totalPokok = availHk * p.outputPokokHk;
         } else if (mode === 'pokok') {
           totalPokok = targetPokok;
+        } else if (mode === 'bunga') {
+          totalPokok = p.bungaPerPokok > 0 ? targetBunga / p.bungaPerPokok : 0;
+        } else if (mode === 'hk') {
+          totalPokok = availHk * p.outputPokokHk;
         } else if (mode === 'bahan') {
           let maxLarutanL = 0;
           if (bahanType === 'naa') {
@@ -219,7 +223,7 @@
 
         const totalHa = p.populasiHa > 0 ? totalPokok / p.populasiHa : 0;
         const totalBlok = p.luasBlok > 0 ? totalHa / p.luasBlok : 0;
-        const totalBunga = totalPokok * p.bungaPerPokok;
+        const totalBunga = mode === 'bunga' ? targetBunga : totalPokok * p.bungaPerPokok;
         const totalLarutanL = totalBunga * lPerBunga;
         const totalStokL = dilutionFactor > 0 ? totalLarutanL / dilutionFactor : 0;
 
@@ -287,7 +291,7 @@
           airPerDrumL,
           bungaPerKap,
         };
-      }, [params, mode, targetBlok, targetLuas, availHk, targetPokok, bahanType, bahanQty, wadahType, wadahQty]);
+      }, [params, mode, targetBlok, targetLuas, targetPokok, targetBunga, availHk, bahanType, bahanQty, wadahType, wadahQty]);
 
       const fmt = (num, dec = 1) => {
         if (!isFinite(num)) return '0';
@@ -309,7 +313,7 @@ Basis Hitung: ${modeLabel}
 
 *1. TARGET LAPANGAN*
 • Cakupan: ${fmt(calc.totalBlok, 2)} Blok (${fmt(calc.totalHa, 1)} Ha)
-• Populasi: ${fmtInt(calc.totalPokok)} pokok (@ ${params.populasiHa} pkk/Ha)
+• Estimasi Pokok: ${fmtInt(calc.totalPokok)} pokok (@ ${params.populasiHa} pkk/Ha)
 • Target Bunga: ${fmtInt(calc.totalBunga)} bunga (@ ${params.bungaPerPokok} bunga/pkk)
 
 *2. KEBUTUHAN LARUTAN & KIMIA*
@@ -415,7 +419,7 @@ Basis Hitung: ${modeLabel}
               const pngDataUrl = canvas.toDataURL('image/png');
               const downloadLink = document.createElement('a');
               downloadLink.href = pngDataUrl;
-              downloadLink.download = `MindMap-NAA-${fmt(calc.totalHa, 0)}Ha-${Math.ceil(calc.reqHk)}HK.png`;
+              downloadLink.download = `MindMap-NAA-${fmtInt(calc.totalBunga)}Bunga-${Math.ceil(calc.reqHk)}HK.png`;
               document.body.appendChild(downloadLink);
               downloadLink.click();
               document.body.removeChild(downloadLink);
@@ -446,7 +450,7 @@ Basis Hitung: ${modeLabel}
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
-        link.download = `MindMap-NAA-${fmt(calc.totalHa, 0)}Ha.svg`;
+        link.download = `MindMap-NAA-${fmtInt(calc.totalBunga)}Bunga.svg`;
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
@@ -458,7 +462,7 @@ Basis Hitung: ${modeLabel}
           title: '1. Cakupan Kebun & Populasi Bunga',
           formula: `${fmt(calc.totalBlok, 2)} Blok × ${params.luasBlok} Ha/blok × ${params.populasiHa} pkk/Ha × ${params.bungaPerPokok} bunga/pkk`,
           result: `${fmtInt(calc.totalPokok)} pokok | ${fmtInt(calc.totalBunga)} bunga betina`,
-          note: `Intensitas larutan per hektar: ${fmt(calc.lPerHa, 1)} L/Ha. Jika kerapatan bunga naik di lapangan, volume larutan & kebutuhan langsir otomatis ikut naik.`,
+          note: `Intensitas larutan per hektar: ${fmt(calc.lPerHa, 1)} L/Ha. Jika menggunakan mode Jumlah Bunga, kebutuhan larutan & bahan kimia dihitung presisi langsung dari jumlah bunga tersebut.`,
         },
         larutan: {
           title: '2. Kebutuhan Volume Larutan & Stok',
@@ -624,7 +628,7 @@ Basis Hitung: ${modeLabel}
                     </span>
                     <a
                       href={exportedImageUrl}
-                      download={`MindMap-NAA-${fmt(calc.totalHa, 0)}Ha.png`}
+                      download={`MindMap-NAA-${fmtInt(calc.totalBunga)}Bunga.png`}
                       className="shrink-0 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-3 py-1.5 rounded-lg transition"
                     >
                       Unduh Ulang PNG
@@ -675,11 +679,11 @@ Basis Hitung: ${modeLabel}
                       <Icon name="calculator" size={16} className="text-emerald-400" />
                       <h2 className="font-bold text-sm">1. Pilih Basis Target / Batasan</h2>
                     </div>
-                    <span className="text-[11px] text-slate-300">Hitung Maju & Mundur</span>
+                    <span className="text-[11px] text-slate-300">7 Mode Hitung</span>
                   </div>
 
                   <div className="p-4 space-y-4">
-                    <div className="grid grid-cols-3 gap-1.5">
+                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
                       {CALC_MODES.map((m) => {
                         const active = mode === m.id;
                         return (
@@ -747,27 +751,6 @@ Basis Hitung: ${modeLabel}
                         </div>
                       )}
 
-                      {mode === 'hk' && (
-                        <div>
-                          <label className="block text-xs font-bold text-emerald-950 mb-1">
-                            Jumlah Anggota Hadir Hari Ini (HK)
-                          </label>
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="number"
-                              step="1"
-                              min="0"
-                              value={availHk}
-                              onChange={(e) => setAvailHk(Math.max(0, parseFloat(e.target.value) || 0))}
-                              className="w-full bg-white border border-emerald-300 rounded-lg px-3 py-2 font-bold text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                            />
-                            <span className="text-xs font-bold text-emerald-800 whitespace-nowrap">
-                              HK (Max {fmtInt(calc.totalPokok)} pkk)
-                            </span>
-                          </div>
-                        </div>
-                      )}
-
                       {mode === 'pokok' && (
                         <div>
                           <label className="block text-xs font-bold text-emerald-950 mb-1">
@@ -784,6 +767,51 @@ Basis Hitung: ${modeLabel}
                             />
                             <span className="text-xs font-bold text-emerald-800 whitespace-nowrap">
                               Pokok ({fmt(calc.totalHa, 1)} Ha)
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
+                      {mode === 'bunga' && (
+                        <div>
+                          <label className="block text-xs font-bold text-emerald-950 mb-1">
+                            Jumlah Bunga Betina Reseptif (Hasil Sensus / Target)
+                          </label>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="number"
+                              step="50"
+                              min="0"
+                              value={targetBunga}
+                              onChange={(e) => setTargetBunga(Math.max(0, parseFloat(e.target.value) || 0))}
+                              className="w-full bg-white border border-emerald-300 rounded-lg px-3 py-2 font-bold text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                            />
+                            <span className="text-xs font-bold text-emerald-800 whitespace-nowrap">
+                              Bunga ({fmt(calc.totalLarutanL, 1)} L)
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-emerald-800/80 mt-1.5">
+                            *Kebutuhan larutan & bahan kimia dihitung langsung dari jumlah bunga ini. Estimasi pokok/HK menyesuaikan rasio {params.bungaPerPokok} bunga/pkk.
+                          </p>
+                        </div>
+                      )}
+
+                      {mode === 'hk' && (
+                        <div>
+                          <label className="block text-xs font-bold text-emerald-950 mb-1">
+                            Jumlah Anggota Hadir Hari Ini (HK)
+                          </label>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="number"
+                              step="1"
+                              min="0"
+                              value={availHk}
+                              onChange={(e) => setAvailHk(Math.max(0, parseFloat(e.target.value) || 0))}
+                              className="w-full bg-white border border-emerald-300 rounded-lg px-3 py-2 font-bold text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                            />
+                            <span className="text-xs font-bold text-emerald-800 whitespace-nowrap">
+                              HK (Max {fmtInt(calc.totalPokok)} pkk)
                             </span>
                           </div>
                         </div>
@@ -1017,9 +1045,9 @@ Basis Hitung: ${modeLabel}
                 {/* 4 Hero KPI Cards */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <KpiCard
-                    title="Cakupan Lahan"
-                    main={`${fmt(calc.totalHa, 1)} Ha`}
-                    sub={`${fmt(calc.totalBlok, 2)} Blok • ${fmtInt(calc.totalPokok)} pkk`}
+                    title="Target Bunga & Lahan"
+                    main={`${fmtInt(calc.totalBunga)} Bng`}
+                    sub={`${fmt(calc.totalHa, 1)} Ha (${fmt(calc.totalBlok, 2)} Blok) • ${fmtInt(calc.totalPokok)} pkk`}
                     color="emerald"
                   />
                   <KpiCard
@@ -1031,7 +1059,7 @@ Basis Hitung: ${modeLabel}
                   <KpiCard
                     title="Bahan Aktif NAA"
                     main={`${fmt(calc.reqNaaGr, 0)} gr`}
-                    sub={`${fmt(calc.reqNaaGr / 1000, 2)} kg • ${fmtInt(calc.totalBunga)} bunga`}
+                    sub={`${fmt(calc.reqNaaGr / 1000, 2)} kg • Alkohol ${fmt(calc.reqAlkoholL, 1)} L`}
                     color="purple"
                   />
                   <KpiCard
@@ -1339,7 +1367,7 @@ Basis Hitung: ${modeLabel}
                               MIND MAP OPERASIONAL SEMPROT NAA ({params.konsentrasiTargetPpm} PPM)
                             </text>
                             <text x="1078" y="43" fontSize="12" fontWeight="600" fill="#475569" textAnchor="end">
-                              Target: {fmt(calc.totalBlok, 2)} Blok ({fmt(calc.totalHa, 1)} Ha) • {fmtInt(calc.totalPokok)} Pokok • {Math.ceil(calc.reqHk)} HK
+                              Target: {fmtInt(calc.totalBunga)} Bunga ({fmt(calc.totalHa, 1)} Ha) • {fmt(calc.totalLarutanL, 0)} L • {Math.ceil(calc.reqHk)} HK
                             </text>
 
                             {/* Connecting Curved Edges from Center Hub (560, 270) */}
@@ -1412,15 +1440,15 @@ Basis Hitung: ${modeLabel}
                               <text x="115" y="28" fontSize="10" fontWeight="800" fill="#6ee7b7" textAnchor="middle" letterSpacing="1">
                                 PUSAT TARGET OPERASIONAL
                               </text>
-                              <text x="115" y="57" fontSize="22" fontWeight="800" fill="#ffffff" textAnchor="middle">
-                                {fmt(calc.totalBlok, 2)} BLOK
+                              <text x="115" y="57" fontSize="21" fontWeight="800" fill="#ffffff" textAnchor="middle">
+                                {fmtInt(calc.totalBunga)} BUNGA
                               </text>
                               <text x="115" y="79" fontSize="13" fontWeight="700" fill="#a7f3d0" textAnchor="middle">
-                                {fmt(calc.totalHa, 1)} Ha • {fmtInt(calc.totalPokok)} Pokok
+                                {fmt(calc.totalBlok, 2)} Blok • {fmt(calc.totalHa, 1)} Ha
                               </text>
                               <line x1="25" y1="93" x2="205" y2="93" stroke="#047857" strokeWidth="1.5" />
                               <text x="115" y="112" fontSize="11" fontWeight="600" fill="#ecfdf5" textAnchor="middle">
-                                {fmtInt(calc.totalBunga)} Bunga Betina
+                                Estimasi: {fmtInt(calc.totalPokok)} Pokok
                               </text>
                             </g>
 
